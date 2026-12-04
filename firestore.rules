@@ -1,0 +1,34 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+
+    // Display names, written by each person for themselves when they sign in
+    match /profiles/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Career stats: everyone signed in can read; each person writes only their own
+    match /stats/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Games: the commissioner creates and deletes; the commissioner and the
+    // drafted players update; anyone signed in can watch
+    match /games/{gid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.host == request.auth.uid;
+      allow update: if signedIn() && (resource.data.host == request.auth.uid
+                                      || request.auth.uid in resource.data.players);
+      allow delete: if signedIn() && resource.data.host == request.auth.uid;
+
+      // Lobby: each person adds or removes only themselves
+      match /players/{uid} {
+        allow read: if signedIn();
+        allow write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+  }
+}
