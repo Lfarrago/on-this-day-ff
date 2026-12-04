@@ -295,6 +295,15 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
 @media(max-width:600px){.clock{gap:8px;padding:12px 14px}.clock>div:first-child{width:100%}.clock .sp{display:none}.clock button{min-height:40px;font-size:15px;padding:6px 10px}.timer{min-width:76px}.timer b{font-size:26px}}
 @media(max-width:900px){.draft{grid-template-columns:1fr}.pool{order:-1;position:static}.plist{max-height:380px;min-height:0}}
 </style>
+<style>
+.pickin{position:fixed;left:50%;top:14px;z-index:40;width:min(94vw,560px);transform:translate(-50%,-140%);transition:transform .35s cubic-bezier(.2,1.3,.4,1);background:#fdf8e4;color:#16220f;border-radius:16px;border-left:10px solid var(--pc,#ffd21f);box-shadow:0 14px 34px rgba(0,0,0,.45);padding:12px 16px;pointer-events:none}
+.pickin.on{transform:translate(-50%,0)}
+.pickin .k{font-family:"Barlow Condensed";font-weight:700;font-size:14px;color:#7a5d00}
+.pickin .who{font-family:Graduate;font-size:clamp(20px,4.6vw,28px);line-height:1.1;margin:2px 0 6px}
+.pickin .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px}
+.pickin .nx{margin-left:auto;font-family:"Barlow Condensed";font-weight:700;font-size:15px;color:#3d4a1e}
+</style>
+<div class="pickin" id="pickin" role="status" aria-live="polite"><div class="k" id="piK"></div><div class="who" id="piWho"></div><div class="row" id="piRow"></div></div>
 <section class="band hide" id="v-draft">
  <div class="clock">
   <div><div class="lbl" id="clockSub">On the clock</div><h2 id="clockName">—</h2><div class="lbl" id="clockNeed"></div></div>
@@ -844,7 +853,49 @@ function needs(team){
  const c={};openSlots(team).forEach(s=>c[s]=(c[s]||0)+1);
  return Object.entries(c).map(([k,v])=>(v>1?v+' ':'')+(k==='DST'?'D/ST':k)).join(', ');
 }
-function newClock(extra=0){const s=S.league.timer;return s?{deadline:Date.now()+s*1000+extra,paused:false,left:s}:null}
+function clockFrom(st,now,extra=0){const s=st.league.timer;return s?{deadline:now+s*1000+extra,paused:false,left:s}:null}
+function newClock(extra=0){return clockFrom(S,Date.now(),extra)}
+/* a short pause after each pick, like a real draft room: the pick is announced and the next clock starts after it */
+const BUFFER=()=>S.solo?0:3000;
+let lastAnn=0,annT=null;
+function announce(){
+ const n=S.picks.length;
+ if(n<lastAnn){lastAnn=n;return}
+ if(n===lastAnn||S.solo){lastAnn=n;return}
+ lastAnn=n;const pk=S.picks[n-1];if(!pk||pk.auto)return;
+ const pl=pinfo(pk),nt=nTeams(),r=Math.floor((n-1)/nt)+1,i=(n-1)%nt+1;
+ const who=MODE==='online'&&S.players[pk.team]===ME?'You select':nm(pk.team)+' selects';
+ $('#piK').textContent=`The pick is in \u00b7 Round ${r}, Pick ${i}`;
+ $('#piWho').textContent=`${who} ${pl.name}`;
+ const next=n<totalPicks()?teamAt(n):null;
+ $('#piRow').innerHTML=`${chip(pk.slot)} ${tbadge(pl.team)}<span class="nx">${next===null?'Draft complete':'Up next: '+esc(MODE==='online'&&S.players[next]===ME?'You':nm(next))}</span>`;
+ const b=$('#pickin');b.style.setProperty('--pc',`var(--p-${pk.slot})`);b.classList.add('on');
+ clearTimeout(annT);annT=setTimeout(()=>b.classList.remove('on'),BUFFER()||2500);
+}
+/* Turn actions go through commit(): the change is checked against the live game, so two
+   phones acting at the same moment can't overwrite each other (first one in wins). */
+async function commit(mut,fail,optimistic=true){
+ const online=MODE==='online'&&DB&&typeof DB.runTransaction==='function';
+ if(!online){if(mut(S)===false){fail&&toast(fail);return false}save();return true}
+ if(optimistic&&mut(S)===false){fail&&toast(fail);return false}
+ S.rev=(S.rev||0)+1;S.by=ME;
+ const ref=DB.doc('games/'+GID),myRev=S.rev;
+ try{
+  const ok=await DB.runTransaction(async tx=>{
+   const snap=await tx.get(ref);if(!snap.exists)return false;
+   const cur=JSON.parse(JSON.stringify(snap.data()));
+   if(mut(cur)===false)return false;
+   cur.rev=Math.max((cur.rev||0)+1,myRev);cur.by=ME;
+   tx.set(ref,JSON.parse(JSON.stringify(cur)));
+   if(!optimistic)S=cur;
+   return true;
+  });
+  if(ok)return true;
+  fail&&toast(fail);
+ }catch(e){toast('That didn\u2019t go through. Check your connection and try again.')}
+ try{const snap=await DB.doc('games/'+GID).get();S=null;await onGameSnap(snap)}catch(e){}
+ return false;
+}
 function startDraft(){if(!isHost())return;S.screen='draft';S.clock=newClock();save();go()}
 function renderDraft(){
  const wk=D.weeks[S.week];
@@ -912,7 +963,7 @@ function renderMine(){
  el.innerHTML=`<h3>${me?'Your lineup':esc(nm(t))+'’s lineup'}</h3><div class="lbl">${teamAt(k)===t?'On the clock now · ':''}still needs ${esc(needs(t))}</div><div class="mgrid">${cells}</div>`;
 }
 function renderBoard(){
- renderMine();
+ renderMine();announce();
  const n=nTeams(),rounds=slotList().length,k=S.picks.length;
  const byTeam=S.order.map(t=>S.picks.filter(p=>p.team===t));
  const g=$('#bgrid');g.style.gridTemplateColumns=`52px repeat(${n},minmax(120px,1fr))`;
@@ -934,7 +985,9 @@ $('#plist').addEventListener('click',e=>{
  const k=S.picks.length;if(k>=totalPicks())return;
  const t=teamAt(k);if(!canPick(t))return;
  const pid=+b.dataset.pid,pl=POOL.find(x=>x.id===pid),slot=openSlot(t,pl.pos);if(!slot||S.picks.some(p=>p.pid===pid))return;
- S.picks.push({team:t,pid,slot});S.clock=newClock();save();
+ const now=Date.now();
+ commit(st=>{if(st.screen!=='draft'||st.picks.length!==k||st.picks.some(p=>p.pid===pid))return false;st.picks.push({team:t,pid,slot});st.clock=clockFrom(st,now,BUFFER())},
+  `Too late: that pick was already made${S.league.timer?' (time ran out)':''}.`);
  $('#q').value='';filt.q='';afterPick();
  if(S.picks.length>=totalPicks())$('.clock').scrollIntoView({behavior:'smooth'});
 });
@@ -951,11 +1004,13 @@ function randomPick(){
 function autoPick(){const pk=randomPick();if(!pk)return false;S.picks.push({...pk,auto:1});return true}
 /* time's up: the commissioner's screen makes the pick, everyone sees the spin */
 let ovTimer=null,lastFx=null;
-function timesUp(){
+async function timesUp(){
  if(!isHost())return;
- const pk=randomPick();if(!pk)return;
- S.picks.push({...pk,auto:1});S.fx={id:rid(),k:S.picks.length-1};S.clock=newClock(7500);save();
- afterPick();showFx(S.fx);
+ const k=S.picks.length,pk=randomPick();if(!pk)return;
+ const fxid=rid(),now=Date.now();
+ const ok=await commit(st=>{if(st.screen!=='draft'||st.picks.length!==k||st.picks.some(p=>p.pid===pk.pid))return false;st.picks.push({...pk,auto:1});st.fx={id:fxid,k};st.clock=clockFrom(st,now,7500)},null,MODE!=='online');
+ if(!ok)return;
+ afterPick();if(S.fx&&S.fx.id===fxid&&lastFx!==fxid)showFx(S.fx);
 }
 function showFx(fx){
  lastFx=fx.id;const pk=S.picks[fx.k];if(!pk||!D)return;
@@ -1002,10 +1057,13 @@ function confetti(){
 }
 $('#auto').onclick=()=>{
  if(!isHost())return;
+ const k=S.picks.length,saved=S.picks.slice();
  while(S.picks.length<totalPicks()&&autoPick());
- S.clock=null;save();afterPick();
+ const filled=S.picks.map(p=>({...p}));S.picks=saved;
+ commit(st=>{if(st.picks.length!==k)return false;st.picks=filled.map(p=>({...p}));st.clock=null},'Someone picked at the same moment. Try again.');
+ afterPick();
 };
-$('#undo').onclick=()=>{if(!isHost()||!S.picks.length)return;S.picks.pop();firedFor=-1;S.clock=newClock();save();afterPick()};
+$('#undo').onclick=()=>{if(!isHost()||!S.picks.length)return;const k=S.picks.length,now=Date.now();firedFor=-1;commit(st=>{if(st.picks.length!==k)return false;st.picks.pop();st.clock=clockFrom(st,now)},'Someone picked at the same moment. Try again.');afterPick()};
 /* pick timer: the deadline lives in the game, so every screen shows the same clock */
 const mmss=v=>{v=Math.max(0,Math.ceil(v));return Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};
 let tickId=null,firedFor=-1;
@@ -1017,16 +1075,15 @@ function tick(){
  $('#tWrap').classList.toggle('hide',!on);$('#pause').classList.toggle('hide',!on||!isHost());
  if(!on)return;
  const paused=S.clock.paused;
- $('#tLeft').textContent=mmss(left);$('#tBar').style.width=(100*Math.max(0,Math.min(secs,left))/secs)+'%';
+ $('#tLeft').textContent=mmss(Math.min(left,secs));$('#tWrap').title=left>secs?'Next pick starting\u2026':'';$('#tBar').style.width=(100*Math.max(0,Math.min(secs,left))/secs)+'%';
  $('#tWrap').classList.toggle('low',left<=10&&!paused);$('#tWrap').classList.toggle('paused',paused);
  $('#pause').textContent=paused?'Resume':'Pause';
- if(!paused&&left<=0&&isHost()&&firedFor!==S.picks.length&&$('#ov').classList.contains('hide')){firedFor=S.picks.length;timesUp()}
+ if(!paused&&left<=(MODE==='online'?-2:0)&&isHost()&&firedFor!==S.picks.length&&$('#ov').classList.contains('hide')){firedFor=S.picks.length;timesUp()}
 }
 $('#pause').onclick=()=>{
  if(!isHost()||!S.clock)return;
- const left=clockLeft();
- S.clock=S.clock.paused?{deadline:Date.now()+S.clock.left*1000,paused:false,left:S.clock.left}:{deadline:0,paused:true,left:Math.max(1,left)};
- save();tick();
+ const left=clockLeft(),c=S.clock.paused?{deadline:Date.now()+S.clock.left*1000,paused:false,left:S.clock.left}:{deadline:0,paused:true,left:Math.max(1,left)};
+ commit(st=>{st.clock=c});tick();
 };
 
 /* ---------- reveal ---------- */
@@ -1212,7 +1269,7 @@ async function go(){
   await loadSeason(S.season);
   if(!D.weeks[S.week])throw new Error('No games found that week');
   POOL=buildPool();HOT=hotSet();
-  if(S.screen==='draft'){filt={q:'',pos:'ALL',game:-1};$('#q').value='';lastFx=S.fx?S.fx.id:null;firedFor=-1;show('draft');renderDraft()}
+  if(S.screen==='draft'){filt={q:'',pos:'ALL',game:-1};$('#q').value='';lastFx=S.fx?S.fx.id:null;firedFor=-1;lastAnn=S.picks.length;show('draft');renderDraft()}
   else if(S.screen==='reveal'){show('reveal');renderReveal()}
   else{show('results');renderResults()}
  }catch(e){show('load');$('#loadMsg').innerHTML=esc(e.message)+' <button id="reset">Start over</button>';$('#reset').onclick=()=>{if(MODE==='local'){S={screen:'setup',league:S.league};save();go()}else enterHome()}}
