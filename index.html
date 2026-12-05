@@ -252,6 +252,7 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
 .sched h3{font-size:17px;width:100%}
 .games{display:flex;flex-wrap:wrap;gap:6px;flex:1}
 .game{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;min-height:38px;background:#0a2c1a;border-width:2px;font-family:Barlow;font-weight:500;font-size:13px;border-radius:9px}
+.allg{font-weight:700;font-size:14px;padding:4px 12px}
 .game[aria-pressed=true]{border-color:var(--flag);background:#1d5b37}
 .game .at{color:var(--mute);font-size:12px}
 .game .d{color:var(--flag);font-family:"Barlow Condensed";font-weight:700;font-size:13px;margin-right:2px}
@@ -977,7 +978,7 @@ function startDraft(){if(!isHost())return;S.screen='draft';S.clock=newClock();sa
 function renderDraft(){
  const wk=D.weeks[S.week];
  $('#schedTitle').textContent=`${S.season} · Week ${S.week}`;
- let h='';
+ let h=`<button class="game allg" data-g="-1" aria-pressed="${filt.game<0}">All teams</button>`;
  wk.games.forEach((g,i)=>{
   const day=g[5]+', '+new Date(g[4]+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric'});
   h+=`<button class="game" data-g="${i}" aria-pressed="${filt.game===i}" title="${esc(day)}"><span class="d">${esc(g[5].slice(0,3))}</span>${badge(g[0])}<span class="at">@</span>${badge(g[1])}</button>`;
