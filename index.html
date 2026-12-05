@@ -51,7 +51,7 @@ header.top h1 span{color:var(--flag)}
 </style>
 <header class="top">
  <h1>On This Day <span>Fantasy</span> Football</h1>
- <div style="display:flex;align-items:center;gap:14px"><div class="crumbs" id="crumbs"></div><button class="ghost hide" id="homeBtn" style="min-height:40px;font-size:16px">Home</button><button class="ghost hide" id="authBtn" style="min-height:40px;font-size:16px">Sign out</button></div>
+ <div style="display:flex;align-items:center;gap:14px"><div class="crumbs" id="crumbs"></div><button class="ghost hide" id="homeBtn" style="min-height:40px;font-size:16px">Home</button><button class="ghost hide" id="endBtn" style="min-height:40px;font-size:16px">End game</button><button class="ghost hide" id="authBtn" style="min-height:40px;font-size:16px">Sign out</button></div>
 </header>
 
 <!-- HOME -->
@@ -552,7 +552,7 @@ async function resolveNames(ids){
 let writing=false,pending=false;
 function save(){
  if(MODE==='local'){LSset(S.daily?'hff-daily':S.solo?'hff-solo':'hff-state',S);return}
- S.rev=(S.rev||0)+1;S.by=ME;writeGame();
+ S.rev=(S.rev||0)+1;S.by=ME;S.updatedAt=Date.now();writeGame();
 }
 async function writeGame(){
  if(writing){pending=true;return}
@@ -592,6 +592,7 @@ function crumbs(){
  const c=[];if(S&&S.season&&S.screen!=='setup')c.push('Season <b>'+S.season+'</b>');if(S&&S.week&&S.screen!=='setup')c.push('Week <b>'+S.week+'</b>');
  $('#crumbs').innerHTML=c.join(' &nbsp;·&nbsp; ');
  $('#homeBtn').classList.toggle('hide',!$('#v-home').classList.contains('hide'));
+ $('#endBtn').classList.toggle('hide',!(MODE==='online'&&S&&isHost()&&$('#v-home').classList.contains('hide')));
 }
 
 /* ---------- home ---------- */
@@ -630,13 +631,16 @@ function renderHome(){
  note.classList.toggle('hide',CANWRITE);
  note.textContent='You can watch games here, but your access only lets you view. Ask the person who shared this page to invite you as an Editor so you can join games and save stats.';
  // games
- const mine=GAMES.filter(g=>g.screen==='setup'||(g.players||[]).includes(ME)||g.host===ME).slice(0,10);
- const status=g=>g.screen==='setup'?`In the lobby`:g.screen==='results'?`Finished · ${g.season} wk ${g.week}`:`In progress · ${g.season||'…'}${g.week?' wk '+g.week:''}`;
+ const HOUR=36e5,age=g=>Date.now()-(g.updatedAt||g.createdAt||0),inIt=g=>(g.players||[]).includes(ME)||g.host===ME;
+ const live=GAMES.filter(g=>!g.ended&&g.screen!=='results'&&age(g)<2*HOUR&&(g.screen==='setup'||inIt(g)));
+ const recent=GAMES.filter(g=>g.screen==='results'&&inIt(g)&&age(g)<24*HOUR).slice(0,2);
+ const mine=[...live,...recent];
+ const status=g=>g.screen==='setup'?`In the lobby`:g.screen==='results'?`Recent result · ${g.season} wk ${g.week}`:`In progress · ${g.season||'…'}${g.week?' wk '+g.week:''}`;
  $('#glist').innerHTML=mine.length?mine.map(g=>{
   const inIt=(g.players||[]).includes(ME)||g.host===ME;
-  const label=g.screen==='setup'?(inIt?'Open':'Join'):inIt?(g.screen==='results'?'View':'Rejoin'):'Watch';
+  const label=g.screen==='results'?'Results':g.screen==='setup'?(inIt?'Open':'Join'):inIt?(g.screen==='results'?'View':'Rejoin'):'Watch';
   return `<div class="grow"><div><b>${esc(uname(g.host))}’s game</b><div class="lbl">${esc(status(g))}${g.players&&g.players.length?' · '+g.players.length+' players':''}</div></div><button data-gid="${esc(g.id)}" class="${label==='Join'?'go':''}"${label==='Join'&&!CANWRITE?' disabled':''}>${label}</button></div>`}).join('')
-  :'<div class="lbl">No games yet. Start one in Multiplayer Mode and send your friends this page.</div>';
+  :'<div class="lbl">No live games right now. Start one in Multiplayer Mode and send your friends this page.</div>';
  // my stats
  const st=STATS.find(x=>x.id===ME);
  if(!st||!st.games)$('#mystats').innerHTML='<h3>Your stats</h3><div class="lbl">Finish a multiplayer game to start your record.</div>'+soloCard();
@@ -662,8 +666,10 @@ $('#glist').addEventListener('click',e=>{const b=e.target.closest('[data-gid]');
 $('#create').onclick=async()=>{
  if(!ONLINE&&window.SITE_AUTH){window.SITE_AUTH.signIn();return}
  if(!ONLINE||!CANWRITE)return;
+ const mineOpen=GAMES.find(g=>g.host===ME&&g.screen==='setup'&&!g.ended&&Date.now()-(g.updatedAt||g.createdAt||0)<2*36e5);
+ if(mineOpen){openGame(mineOpen.id,false);return}
  const gid=rid();
- const st={v:2,screen:'setup',league:structuredClone(DEF_LEAGUE),host:ME,players:[],order:[],picks:[],revealed:0,gameNo:0,createdAt:Date.now(),rev:1,by:ME};
+ const st={v:2,screen:'setup',league:structuredClone(DEF_LEAGUE),host:ME,players:[],order:[],picks:[],revealed:0,gameNo:0,createdAt:Date.now(),updatedAt:Date.now(),rev:1,by:ME};
  $('#create').disabled=true;
  try{await DB.doc('games/'+gid).set(st);await openGame(gid,true)}catch(e){toast('Couldn’t create the game. Your access may be view-only.');$('#create').disabled=false}
 };
@@ -692,6 +698,7 @@ async function onGameSnap(snap){
  if(S!==d)return;
  const scr=S.screen;
  if(!prev||prev.screen!==scr||(scr!=='spin'&&(prev.season!==S.season||prev.week!==S.week))||prev.gameNo!==S.gameNo){go();return}
+ crumbs();
  if(scr==='setup')renderSetup();
  else if(scr==='spin')onSpinState();
  else if(scr==='draft'){renderClock();renderPool();renderBoard();if(S.fx&&S.fx.id!==lastFx)showFx(S.fx)}
@@ -736,8 +743,24 @@ $('#scoring').addEventListener('click',e=>{if(e.target.dataset.v&&isHost()){S.le
 $('#timerSet').addEventListener('click',e=>{if(e.target.dataset.t&&isHost()){S.league.timer=+e.target.dataset.t;save();renderSetup()}});
 $('#shuffle').onchange=e=>{if(!isHost())return;S.league.shuffle=e.target.checked;save()};
 $('#leave').onclick=async()=>{
- if(MODE==='online'&&S&&S.screen==='setup'&&LOBBY.includes(ME)&&!isHost()){try{await DB.doc('games/'+GID+'/players/'+ME).delete()}catch(e){}}
+ if(MODE==='online'&&S&&S.screen==='setup'){
+  if(isHost()&&LOBBY.every(id=>id===ME)){await endGame();return}
+  if(!isHost()&&LOBBY.includes(ME)){try{await DB.doc('games/'+GID+'/players/'+ME).delete()}catch(e){}}
+ }
  enterHome();
+};
+/* the commissioner can close a game for good */
+async function endGame(){
+ const gid=GID;
+ try{await DB.doc('games/'+gid+'/players/'+ME).delete()}catch(e){}
+ try{await DB.doc('games/'+gid).delete()}catch(e){toast('Couldn\u2019t end the game. Check your connection.');return}
+ enterHome();toast('Game ended.');
+}
+let endArm=null;
+$('#endBtn').onclick=()=>{
+ const b=$('#endBtn');
+ if(!endArm){b.textContent='Tap again to end';endArm=setTimeout(()=>{endArm=null;b.textContent='End game'},3000);return}
+ clearTimeout(endArm);endArm=null;b.textContent='End game';endGame();
 };
 $('#toSpin').onclick=()=>{
  const L=S.league;const err=m=>{$('#setupErr').textContent=m};
@@ -929,7 +952,7 @@ async function commit(mut,fail,optimistic=true){
    const snap=await tx.get(ref);if(!snap.exists)return false;
    const cur=JSON.parse(JSON.stringify(snap.data()));
    if(mut(cur)===false)return false;
-   cur.rev=Math.max((cur.rev||0)+1,myRev);cur.by=ME;
+   cur.rev=Math.max((cur.rev||0)+1,myRev);cur.by=ME;cur.updatedAt=Date.now();
    tx.set(ref,JSON.parse(JSON.stringify(cur)));
    if(!optimistic)S=cur;
    return true;
