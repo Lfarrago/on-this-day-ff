@@ -15,6 +15,14 @@ service cloud.firestore {
       allow write: if signedIn() && request.auth.uid == uid;
     }
 
+    // Daily challenge: one score per person per day; the first one counts
+    match /daily/{date}/scores/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+                    && request.resource.data.pts is number;
+      allow update, delete: if false;
+    }
+
     // Games: the commissioner creates and deletes; the commissioner and the
     // drafted players update; anyone signed in can watch
     match /games/{gid} {

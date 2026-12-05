@@ -59,6 +59,15 @@ header.top h1 span{color:var(--flag)}
 .home{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
 .home h2{font-size:clamp(32px,5vw,52px);margin:6px 0 12px}
 .home .lead{font-size:18px;color:var(--mute);max-width:60ch;margin:0 0 20px}
+.daily{background:var(--flag);color:#16220f;border-radius:18px;padding:16px 18px;margin:10px 0 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;align-items:center;box-shadow:0 8px 0 rgba(0,0,0,.18)}
+.daily .t{font-family:Graduate;font-size:clamp(24px,3.4vw,32px);line-height:1.05}
+.daily .s{font-family:"Barlow Condensed";font-weight:600;font-size:16px;color:#3d4a1e}
+.daily button{background:#16220f;color:var(--flag);border-color:#16220f;min-height:52px;font-size:20px;grid-row:1/3;grid-column:2}
+.daily .dtop{grid-column:1/-1;display:grid;gap:2px;margin-top:6px;font-size:14px}
+.daily .dtop div{display:flex;gap:8px;border-top:1px solid rgba(22,34,15,.18);padding-top:3px}
+.daily .dtop b{margin-left:auto;font-family:"Barlow Condensed";font-size:16px}
+.daily .dtop .me{font-weight:700}
+@media(max-width:480px){.daily{grid-template-columns:1fr}.daily button{grid-row:auto;grid-column:auto}}
 .modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .mode{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;min-height:76px;padding:12px 16px}
 .mode b{font-size:19px;white-space:nowrap}
@@ -86,6 +95,7 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
  <div class="home">
   <div>
    <div class="hello" id="hello"></div>
+   <div class="daily" id="dailyCard"></div>
    <h2>Draft a week you can only remember.</h2>
    <p class="lead">Spin for a real NFL season and week, snake draft from memory, then flip the cards to see who really went off.</p>
    <div class="modes"><button class="mode" id="solo"><b>Solo Mode</b><span>Just you, chasing a high score</span></button><button class="mode" id="localBtn"><b>Local Mode</b><span>Friends share one screen</span></button><button class="mode go" id="create"><b>Multiplayer Mode</b><span>Everyone drafts on their own phone</span></button></div>
@@ -385,6 +395,9 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
 <!-- RESULTS -->
 <style>
 .res h2{font-size:clamp(32px,5vw,52px)}
+.dbox{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;margin-top:18px;align-items:start}
+.dshare pre{background:#0a2c1a;border:2px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 10px;font:600 16px/1.45 Barlow,sans-serif;white-space:pre-wrap}
+@media(max-width:760px){.dbox{grid-template-columns:1fr}}
 .podium{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px;margin-top:20px}
 .team{background:var(--bg2);border:2px solid var(--line);border-radius:16px;padding:16px;opacity:0;transform:translateY(12px);animation:up .5s ease forwards}
 .team.win{border-color:var(--flag)}
@@ -411,6 +424,10 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
  <div class="lbl" id="resSub" style="font-size:18px;color:var(--flag)"></div>
  <h2 id="resTitle">Final standings</h2>
  <div class="note hide" id="soloNote" style="font-size:17px;max-width:720px"></div>
+ <div class="dbox hide" id="dailyBox">
+  <div class="dshare"><pre id="shareTxt"></pre><div class="btnrow"><button class="go" id="shareBtn">Copy my result</button><span class="lbl" id="postStatus" role="status"></span></div></div>
+  <div class="panel" style="margin:0"><h3>Today’s leaderboard</h3><div id="dBoard" class="scroll"></div></div>
+ </div>
  <div class="podium" id="podium"></div>
  <div class="missed">
   <div class="box"><h3>Best players nobody drafted</h3><div id="undrafted"></div></div>
@@ -502,6 +519,22 @@ function soloState(){
  st.solo=true;st.league.names=['You'];if(st.league.timer===undefined)st.league.timer=90;
  return st;
 }
+/* ---------- daily challenge: one shared week per day (US Eastern) ---------- */
+const DAILY_LEAGUE={timer:30,from:1999,to:2025,slots:{QB:1,RB:2,WR:3,TE:1,FLEX:1,K:0,DST:1},scoring:'ppr',shuffle:false};
+const DAILY_START=Date.UTC(2026,11,5);
+function etDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
+function dailyInfo(date=etDate()){
+ let h=2166136261;for(const c of 'otdff:'+date){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}
+ const rnd=()=>{h=Math.imul(h^h>>>15,0x2c1b3c6d);h=Math.imul(h^h>>>12,0x297a2d39);h^=h>>>15;return (h>>>0)/4294967296};
+ rnd();const season=1999+Math.floor(rnd()*27),week=1+Math.floor(rnd()*(season>=2021?18:17));
+ const [y,m,d]=date.split('-').map(Number);
+ return {date,season,week,num:Math.round((Date.UTC(y,m-1,d)-DAILY_START)/864e5)+1};
+}
+function dailyState(){
+ const info=dailyInfo();let st=LS('hff-daily');
+ if(!st||!st.daily||st.daily.date!==info.date)st={solo:true,daily:info,screen:'spin',league:{...structuredClone(DAILY_LEAGUE),names:['You']},order:[0],picks:[],revealed:0,season:null,week:null,gameNo:1};
+ return st;
+}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.remove('hide');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.add('hide'),4200)}
 
 /* ---------- who's who ---------- */
@@ -518,7 +551,7 @@ async function resolveNames(ids){
 /* ---------- saving ---------- */
 let writing=false,pending=false;
 function save(){
- if(MODE==='local'){LSset(S.solo?'hff-solo':'hff-state',S);return}
+ if(MODE==='local'){LSset(S.daily?'hff-daily':S.solo?'hff-solo':'hff-state',S);return}
  S.rev=(S.rev||0)+1;S.by=ME;writeGame();
 }
 async function writeGame(){
@@ -580,6 +613,7 @@ function soloCard(){
 }
 function renderHome(){
  if(MODE!=='home')return;
+ subDaily();renderDailyCard();
  const note=$('#homeNote');
  if(!ONLINE){
   $('#hello').textContent=window.SITE_AUTH?'Welcome':'Playing on this device';
@@ -763,9 +797,9 @@ function spinText(){
  $('#spinTitle').textContent=wk?'The board is set.':sd?'Which week?':'Which season?';
  for(const [id,v] of [['#cSeason',sv],['#cWeek',wv]]){$(id).classList.toggle('empty',!v);$(id).classList.toggle('on',!!v);$(id).querySelector('b').textContent=v||'—'}
  const host=isHost();
- $('#spinBtn').classList.toggle('hide',!host);$('#backSetup').classList.toggle('hide',!host);
+ $('#spinBtn').classList.toggle('hide',!host);$('#backSetup').classList.toggle('hide',!host||!!S.daily);
  $('#spinBtn').textContent=wk?'Start the draft':'Spin the wheel';$('#spinBtn').disabled=spinning;
- $('#respin').classList.toggle('hide',!sd||!host||spinning);
+ $('#respin').classList.toggle('hide',!sd||!host||spinning||!!S.daily);
  $('#respin').textContent=wk?'Re-spin the week':'Re-spin the season';
  const n=seasonItems().length;
  $('#spinNote').textContent=!host?(spinning?'Spinning…':wk?`Waiting for ${uname(S.host)} to start the draft.`:`Waiting for ${uname(S.host)} to spin.`):sd?'':(n===1?'Only one season in range.':`${n} seasons on the wheel.`);
@@ -773,7 +807,8 @@ function spinText(){
 function spin(){
  if(spinning||!isHost())return;
  if(S.week){startDraft();return}
- const kind=S.season?'week':'season',items=wheelItems(),n=items.length,pick=Math.floor(Math.random()*n),step=360/n;
+ const kind=S.season?'week':'season',items=wheelItems(),n=items.length,step=360/n;
+ let pick=Math.floor(Math.random()*n);if(S.daily){const i=items.indexOf(kind==='season'?S.daily.season:S.daily.week);if(i>=0)pick=i}
  const fx={id:rid(),kind,pick,rot:360*6+(360-pick*step)+(Math.random()-.5)*step*.7};
  if(kind==='season')S.season=items[pick];else S.week=items[pick];
  S.spinFx=fx;save();playSpin(fx);
@@ -915,7 +950,7 @@ function renderDraft(){
 }
 function renderClock(){
  const k=S.picks.length,done=k>=totalPicks(),host=isHost();
- $('#auto').classList.toggle('hide',!host||done);$('#undo').classList.toggle('hide',!host);
+ $('#auto').classList.toggle('hide',!host||done||!!S.daily);$('#undo').classList.toggle('hide',!host||!!S.daily);
  $('.clock').classList.remove('mine');
  if(done){
   $('#clockSub').textContent='Draft complete';$('#clockName').textContent=host?'Time to reveal':`Waiting for ${uname(S.host)} to reveal`;$('#clockNeed').textContent='';
@@ -1073,7 +1108,7 @@ function tick(){
  if(!S||S.screen!=='draft'||$('#v-draft').classList.contains('hide')){clearInterval(tickId);tickId=null;return}
  if(!tickId)tickId=setInterval(tick,250);
  const secs=S.league.timer,done=S.picks.length>=totalPicks(),left=clockLeft(),on=!!secs&&!done&&left!==null;
- $('#tWrap').classList.toggle('hide',!on);$('#pause').classList.toggle('hide',!on||!isHost());
+ $('#tWrap').classList.toggle('hide',!on);$('#pause').classList.toggle('hide',!on||!isHost()||!!S.daily);
  if(!on)return;
  const paused=S.clock.paused;
  $('#tLeft').textContent=mmss(Math.min(left,secs));$('#tWrap').title=left>secs?'Next pick starting\u2026':'';$('#tBar').style.width=(100*Math.max(0,Math.min(secs,left))/secs)+'%';
@@ -1190,7 +1225,7 @@ function finishResults(slots,host,on){
  for(const id of ['again','replay','newLeague'])$('#'+id).classList.toggle('hide',!host);
  $('#again').textContent=S.solo?'Play again':on?'New spin, same players':'New spin, same league';
  $('#resHome').classList.remove('hide');
- if(S.solo)recordSolo();else recordStats();
+ if(S.daily)recordDaily();else if(S.solo)recordSolo();else recordStats();
 }
 function perfectLineup(){
  const ranked=POOL.filter(p=>p.line).map(p=>({p,pts:points(p.pos,p.line)})).sort((a,b)=>b.pts-a.pts),used=new Set(),out=[];
@@ -1209,10 +1244,74 @@ function renderSoloResults(me){
  const lines=ps=>ps.map(p=>`<div class="line"><span class="sl">${chip(p.slot,p.pl&&p.pl.blank)}</span><div><div class="pn">${esc(p.pl?p.pl.name:p.p.name)}${p.pl?fire(p.pl):''} ${tbadge(p.pl?p.pl.team:p.p.team)}</div><div class="st">${esc(p.pl?sline(p.pl):statLine(p.p.pos,p.p.line))}${p.auto?' · auto-pick':''}</div></div><span class="pt${p.pts<=0?' zero':''}">${fmt(p.pts)}</span></div>`).join('');
  $('#podium').innerHTML=`<div class="team win"><div class="hd"><span class="rk">${pct}%</span><span class="nm">Your lineup</span><span class="tot">${fmt(me.total)}</span></div>${lines(me.picks)}</div>
   <div class="team" style="animation-delay:.35s"><div class="hd"><span class="rk">100%</span><span class="nm">Perfect lineup</span><span class="tot">${fmt(per.total)}</span></div>${lines(per.picks)}</div>`;
+ $('#dailyBox').classList.toggle('hide',!S.daily);
+ if(S.daily){renderDailyResults(me,per,pct);return}
  const prev=soloBests(),note=$('#soloNote');
  const b=prev.best,bp=prev.bestPct,newPts=!S.recorded&&(!b||soloResult.pts>b.pts),newPct=!S.recorded&&(!bp||pct>bp.pct);
  note.textContent=newPts&&newPct?'New personal bests for score and % of perfect!':newPts?`New personal best score!${bp?` Your best % of perfect is still ${bp.pct}%.`:''}`:newPct?`New best % of perfect!${b?` Your best score is still ${fmt(b.pts)}.`:''}`:`Personal bests: ${b?fmt(b.pts)+' points ('+b.season+' wk '+b.week+')':'—'} · ${bp?bp.pct+'% of perfect':'—'}`;
  note.classList.remove('hide');
+}
+function shareText(me,pct){
+ const slots=slotList();
+ const em=me.picks.slice().sort((a,b)=>slots.indexOf(a.slot)-slots.indexOf(b.slot)).map(p=>p.pl.blank?'\u2B1B':!p.pl.line?'\u{1FA79}':HOT.has(p.pl.id)?'\u{1F525}':p.pts>=10?'\u{1F7E9}':'\u{1F7E8}').join('');
+ const link=window.SITE_AUTH?'\n'+location.origin+location.pathname:'';
+ return `On This Day FF \u00b7 Daily #${S.daily.num}\n${S.season} Week ${S.week}\n${fmt(me.total)} pts \u00b7 ${pct}% of perfect\n${em}${link}`;
+}
+function renderDailyResults(me,per,pct){
+ $('#resTitle').textContent=`You scored ${fmt(me.total)}.`;
+ $('#resSub').textContent=`Daily Challenge #${S.daily.num} \u00b7 ${S.season} Week ${S.week} \u00b7 Perfect lineup ${fmt(per.total)} \u00b7 you got ${pct}%`;
+ $('#soloNote').classList.add('hide');
+ $('#shareTxt').textContent=shareText(me,pct);
+ for(const id of ['again','replay','newLeague'])$('#'+id).classList.add('hide');
+ $('#resHome').classList.remove('hide');
+ loadDailyBoard();
+}
+$('#shareBtn').onclick=async()=>{
+ const t=$('#shareTxt').textContent;
+ try{await navigator.clipboard.writeText(t);$('#shareBtn').textContent='Copied!';setTimeout(()=>$('#shareBtn').textContent='Copy my result',2000)}
+ catch(e){const r=document.createRange();r.selectNodeContents($('#shareTxt'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);toast('Text selected. Copy it to share.')}
+};
+async function recordDaily(){
+ const st=$('#postStatus');
+ if(!soloResult)return;
+ if(!ONLINE){
+  st.innerHTML=window.SITE_AUTH?'<button id="dSign">Sign in to post your score</button>':'Sign in to Claude to post your score.';
+  const b=$('#dSign');if(b)b.onclick=()=>window.SITE_AUTH.signIn();
+  return;
+ }
+ if(!CANWRITE){st.textContent='Your access is view-only, so your score can\u2019t be posted.';return}
+ const date=S.daily.date,ref=DB.doc(`daily/${date}/scores/${ME}`);
+ try{
+  const ex=await ref.get();
+  if(ex.exists){const d=ex.data();st.textContent=S.recorded?'Score posted to today\u2019s leaderboard.':`Your official score today is ${fmt(d.pts)}. First try counts.`}
+  else{await ref.set({pts:soloResult.pts,pct:soloResult.pct,num:S.daily.num,at:Date.now()});st.textContent='Score posted to today\u2019s leaderboard.'}
+  S.recorded=true;save();
+ }catch(e){st.textContent='Couldn\u2019t post your score. Check your connection and reload.'}
+ loadDailyBoard();
+}
+let DAILY=[],unDaily=null,dailySubFor=null;
+function subDaily(){
+ if(!ONLINE)return;const date=etDate();if(dailySubFor===date)return;
+ unDaily&&unDaily();dailySubFor=date;
+ unDaily=DB.collection(`daily/${date}/scores`).orderBy('pts','desc').limit(50).onSnapshot(async q=>{DAILY=q.docs.map(d=>({id:d.id,...d.data()}));await resolveNames(DAILY.map(x=>x.id));renderDailyCard();if(S&&S.daily&&S.screen==='results')loadDailyBoard()},()=>{});
+}
+function loadDailyBoard(){
+ const el=$('#dBoard');if(!el)return;
+ if(!ONLINE){el.innerHTML='<div class="lbl">Sign in to see how everyone else did today.</div>';return}
+ subDaily();
+ if(!DAILY.length){el.innerHTML='<div class="lbl">No scores yet today.</div>';return}
+ el.innerHTML=`<table class="lb"><thead><tr><th>#</th><th>Player</th><th>Points</th><th>% perfect</th></tr></thead><tbody>${DAILY.map((x,i)=>`<tr class="${x.id===ME?'me':''}"><td>${i+1}</td><td>${esc(uname(x.id))}</td><td>${fmt(x.pts)}</td><td>${x.pct}%</td></tr>`).join('')}</tbody></table>`;
+}
+function renderDailyCard(){
+ const el=$('#dailyCard');if(!el||MODE!=='home')return;
+ const info=dailyInfo(),st=LS('hff-daily'),mine=st&&st.daily&&st.daily.date===info.date?st:null;
+ const done=mine&&mine.screen==='results',started=mine&&mine.screen!=='spin'||mine&&mine.season;
+ const top=DAILY.slice(0,5).map((x,i)=>`<div class="${x.id===ME?'me':''}"><span>${i+1}.</span><span>${esc(uname(x.id))}</span><b>${fmt(x.pts)}</b></div>`).join('');
+ el.innerHTML=`<div class="t">Daily Challenge #${info.num}</div>
+  <div class="s">${done?'You\u2019ve played today. See how you stack up.':'Everyone drafts the same NFL week today. 30-second picks, one shot.'}</div>
+  <button id="dailyGo">${done?'See results':started?'Continue':'Play today'}</button>
+  ${ONLINE?`<div class="dtop">${top||'<div>No scores yet today. Be the first.</div>'}</div>`:''}`;
+ $('#dailyGo').onclick=()=>{stopGameSubs();MODE='local';GID=null;S=dailyState();LSset('hff-cur',{mode:'daily'});go()};
 }
 function soloBests(){
  const loc=LS('hff-solo-best')||{};
@@ -1289,6 +1388,7 @@ async function boot(){
  if(ONLINE&&cur&&cur.mode==='online'&&cur.gid){openGame(cur.gid,false);return}
  if(cur&&cur.mode==='local'){MODE='local';S=localState();go();return}
  if(cur&&cur.mode==='solo'){MODE='local';S=soloState();go();return}
+ if(cur&&cur.mode==='daily'){MODE='local';S=dailyState();go();return}
  enterHome();
 }
 boot();
