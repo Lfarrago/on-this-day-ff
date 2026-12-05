@@ -859,16 +859,24 @@ function buildPool(){
  pool.sort((a,b)=>gi[a.team]-gi[b.team]||a.team.localeCompare(b.team)||POS_ORDER[a.pos]-POS_ORDER[b.pos]||b.ytd-a.ytd||a.name.localeCompare(b.name));
  return pool;
 }
-let POOL=[],HOT=new Set();
+let POOL=[],HOT=new Set(),COLD=new Set();
 const POS_NAME={QB:'QBs',RB:'RBs',WR:'WRs',TE:'TEs',K:'kickers',DST:'D/STs'};
 /* top 10% at each position among everyone who played that week */
+/* bottom 10% at each position among everyone who played that week */
+function coldSet(){
+ /* players who logged a game but no stats at all (special teams, blocking TEs) are left out */
+ const counts=p=>p.line&&(p.pos==='DST'||p.line.some(v=>v));
+ const by={};for(const p of POOL)if(counts(p))(by[p.pos]||(by[p.pos]=[])).push(points(p.pos,p.line));
+ const cut={};for(const [pos,a] of Object.entries(by)){a.sort((x,y)=>x-y);cut[pos]=a[Math.max(0,Math.ceil(a.length*.1)-1)]}
+ return new Set(POOL.filter(p=>p.line&&!HOT.has(p.id)&&(!counts(p)||points(p.pos,p.line)<=cut[p.pos])).map(p=>p.id));
+}
 function hotSet(){
  const by={};for(const p of POOL)if(p.line)(by[p.pos]||(by[p.pos]=[])).push(points(p.pos,p.line));
  const cut={};for(const [pos,a] of Object.entries(by)){a.sort((x,y)=>y-x);cut[pos]=a[Math.max(0,Math.ceil(a.length*.1)-1)]}
  return new Set(POOL.filter(p=>p.line&&points(p.pos,p.line)>0&&points(p.pos,p.line)>=cut[p.pos]).map(p=>p.id));
 }
 const fire=pl=>pl&&!pl.blank&&pl.id>=0&&!pl.line?` <span class="hurt" title="Did not play this week" role="img" aria-label="Did not play">\u{1FA79}</span>`:fire0(pl);
-const fire0=pl=>pl&&!pl.blank&&HOT.has(pl.id)?` <span class="fire" title="Top 10% of ${POS_NAME[pl.pos]||pl.pos} this week" role="img" aria-label="Top 10% at his position">\u{1F525}</span>`:'';
+const fire0=pl=>!pl||pl.blank?'':HOT.has(pl.id)?` <span class="fire" title="Top 10% of ${POS_NAME[pl.pos]||pl.pos} this week" role="img" aria-label="Top 10% at his position">\u{1F525}</span>`:COLD.has(pl.id)?` <span class="hurt" title="Bottom 10% of ${POS_NAME[pl.pos]||pl.pos} this week" role="img" aria-label="Bottom 10% at his position">\u{1F9CA}</span>`:'';
 
 /* ---------- draft ---------- */
 const slotList=()=>SLOT_ORDER.flatMap(k=>Array(S.league.slots[k]).fill(k));
@@ -1222,7 +1230,7 @@ function finishResults(slots,host,on){
  const best=POOL.filter(p=>!taken.has(p.id)&&p.line&&usable.has(p.pos)).map(p=>({p,pts:points(p.pos,p.line)})).sort((a,b)=>b.pts-a.pts).slice(0,8);
  $('#undrafted').innerHTML=best.map(({p,pts})=>`<div class="line"><span class="sl">${chip(p.pos)}</span><div><div class="pn">${esc(p.name)} ${badge(p.team)}</div><div class="st">${esc(statLine(p.pos,p.line))}</div></div><span class="pt">${fmt(pts)}</span></div>`).join('');
  $('#finals').innerHTML=D.weeks[S.week].games.map(g=>{const aw=g[2]>g[3];return `<div class="final"><div class="${aw?'w':'l'}">${esc(g[0])} ${g[2]}</div><div class="${!aw&&g[2]!==g[3]?'w':'l'}">${esc(g[1])} ${g[3]}</div></div>`}).join('');
- for(const id of ['again','replay','newLeague'])$('#'+id).classList.toggle('hide',!host);
+ for(const id of ['again','replay','newLeague'])$('#'+id).classList.toggle('hide',!host||!!S.daily);
  $('#again').textContent=S.solo?'Play again':on?'New spin, same players':'New spin, same league';
  $('#resHome').classList.remove('hide');
  if(S.daily)recordDaily();else if(S.solo)recordSolo();else recordStats();
@@ -1253,7 +1261,7 @@ function renderSoloResults(me){
 }
 function shareText(me,pct){
  const slots=slotList();
- const em=me.picks.slice().sort((a,b)=>slots.indexOf(a.slot)-slots.indexOf(b.slot)).map(p=>p.pl.blank?'\u2B1B':!p.pl.line?'\u{1FA79}':HOT.has(p.pl.id)?'\u{1F525}':p.pts>=10?'\u{1F7E9}':'\u{1F7E8}').join('');
+ const em=me.picks.slice().sort((a,b)=>slots.indexOf(a.slot)-slots.indexOf(b.slot)).map(p=>p.pl.blank?'\u2B1B':!p.pl.line?'\u{1FA79}':HOT.has(p.pl.id)?'\u{1F525}':COLD.has(p.pl.id)?'\u{1F9CA}':'\u{1F3C8}').join('');
  const link=window.SITE_AUTH?'\n'+location.origin+location.pathname:'';
  return `On This Day FF \u00b7 Daily #${S.daily.num}\n${S.season} Week ${S.week}\n${fmt(me.total)} pts \u00b7 ${pct}% of perfect\n${em}${link}`;
 }
@@ -1368,7 +1376,7 @@ async function go(){
   if(S.screen==='spin'){show('spin');lastSpin=S.spinFx?S.spinFx.id:null;onSpinState.k=null;onSpinState();return}
   await loadSeason(S.season);
   if(!D.weeks[S.week])throw new Error('No games found that week');
-  POOL=buildPool();HOT=hotSet();
+  POOL=buildPool();HOT=hotSet();COLD=coldSet();
   if(S.screen==='draft'){filt={q:'',pos:'ALL',game:-1};$('#q').value='';lastFx=S.fx?S.fx.id:null;firedFor=-1;lastAnn=S.picks.length;show('draft');renderDraft()}
   else if(S.screen==='reveal'){show('reveal');renderReveal()}
   else{show('results');renderResults()}
