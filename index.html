@@ -151,7 +151,7 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
  </div>
  <div>
   <div class="panel hide" id="lobbyPanel">
-   <h3>In the lobby</h3>
+   <h3 style="display:flex;justify-content:space-between;align-items:baseline">In the lobby <span class="lbl" id="lobbyCount"></span></h3>
    <div id="lobbyList"></div>
    <div class="note" id="lobbyNote"></div>
   </div>
@@ -501,6 +501,7 @@ let S=null;              // the game being played (shared when online)
 let MODE='local';        // 'local' = one screen, 'online' = synced game
 let GID=null,ME=null,DB=null,USR=null,ONLINE=false,CANWRITE=true;
 let NAMES={};            // account id -> display name (resolved, never stored)
+const MAXP=16;           // most people in an online game
 let LOBBY=[];            // account ids that joined the current game
 let GAMES=[],STATS=[];   // home screen lists
 let unGame=null,unPlayers=null,unGames=null,unStats=null;
@@ -683,7 +684,12 @@ function stopGameSubs(){unGame&&unGame();unPlayers&&unPlayers();unGame=unPlayers
 async function openGame(gid,join){
  stopGameSubs();MODE='online';GID=gid;S=null;LSset('hff-cur',{mode:'online',gid});
  show('load');$('#loadMsg').textContent='Joining the game…';
- if(join&&CANWRITE){try{await DB.doc('games/'+gid+'/players/'+ME).set({at:Date.now()})}catch(e){toast('Couldn’t join: your access may be view-only.')}}
+ if(join&&CANWRITE){
+  let full=false;
+  try{const q=await DB.collection('games/'+gid+'/players').get();const ids=q.docs.map(d=>d.id);full=!ids.includes(ME)&&ids.length>=MAXP}catch(e){}
+  if(full)toast(`This lobby is full (${MAXP} players max). You can watch instead.`);
+  else{try{await DB.doc('games/'+gid+'/players/'+ME).set({at:Date.now()})}catch(e){toast('Couldn’t join: your access may be view-only.')}}
+ }
  const t=setTimeout(()=>{if(!S)$('#loadMsg').textContent='Still connecting to the game…'},10000);
  unGame=DB.doc('games/'+gid).onSnapshot(snap=>{clearTimeout(t);onGameSnap(snap)},()=>{toast('Lost the connection to this game.')});
  unPlayers=DB.collection('games/'+gid+'/players').orderBy('at').onSnapshot(async q=>{LOBBY=q.docs.map(d=>d.id);await resolveNames(LOBBY);if(S&&S.screen==='setup')renderSetup()},()=>{});
@@ -715,7 +721,8 @@ function renderSetup(){
  $('#leave').classList.toggle('hide',!on);$('#leave').textContent=isHost()?'Back to home':'Leave this game';
  if(on){
   const ids=[...new Set([S.host,...LOBBY])].filter(id=>LOBBY.includes(id));
-  $('#lobbyList').innerHTML=ids.length?ids.map(id=>`<div class="grow"><div><b>${esc(uname(id))}</b>${id===ME?' <span class="lbl">(you)</span>':''}</div><span class="lbl">${id===S.host?'Commissioner':'Ready'}</span></div>`).join(''):'<div class="lbl">Nobody has joined yet.</div>';
+  $('#lobbyList').innerHTML=ids.length?ids.map((id,i)=>`<div class="grow"><div><b>${esc(uname(id))}</b>${id===ME?' <span class="lbl">(you)</span>':''}</div><span class="lbl">${id===S.host?'Commissioner':i<MAXP?'Ready':'Lobby full'}</span></div>`).join(''):'<div class="lbl">Nobody has joined yet.</div>';
+  $('#lobbyCount').textContent=`${Math.min(ids.length,MAXP)} of ${MAXP} players`;
   $('#lobbyNote').textContent=isHost()?'Friends join from the home screen of this page. Start when everyone is here.':LOBBY.includes(ME)?`You’re in. Waiting for ${uname(S.host)} to start the game.`:`You’re watching ${uname(S.host)}’s lobby.`;
   $('#toSpin').classList.toggle('hide',!isHost());
   $('#toSpin').textContent='Start the game';
@@ -768,7 +775,7 @@ $('#toSpin').onclick=()=>{
  if(Object.values(L.slots).reduce((a,b)=>a+b,0)<1)return err('Add at least one lineup spot.');
  if(MODE==='online'){
   if(!isHost())return;
-  const ids=LOBBY.slice(0,12);
+  const ids=LOBBY.slice(0,MAXP);
   if(ids.length<2)return err('You need at least two people in the lobby.');
   err('');S.players=ids;newGame();return;
  }
