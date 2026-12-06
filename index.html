@@ -275,6 +275,11 @@ table.lb{width:100%;border-collapse:collapse;font-size:15px}
 .pl .sub{font-size:12px;color:var(--mute);display:flex;align-items:center;gap:5px;margin-top:2px}
 .pl .sub .badge{height:18px;min-width:32px;font-size:12px}
 .pl button{min-height:34px;font-size:15px;padding:2px 12px}
+.pl{grid-template-columns:44px minmax(0,1fr) auto auto}
+.pl .star{min-height:34px;min-width:36px;padding:0 6px;font-size:20px;line-height:1;background:transparent;border-color:transparent;color:var(--mute)}
+.pl .star[aria-pressed=true]{color:var(--flag)}
+.pl.gone .nm{text-decoration:line-through;opacity:.6}.pl .tk{font-size:13px;color:var(--mute);padding:0 6px}
+#posf [data-p=STAR][aria-pressed=false]{color:var(--flag)}
 .empty-note{padding:20px;color:var(--mute);text-align:center}
 .board{background:var(--bg2);border:2px solid var(--line);border-radius:16px;padding:14px}
 .board h3{font-size:18px;margin-bottom:10px}
@@ -511,6 +516,11 @@ let GAMES=[],STATS=[];   // home screen lists
 let unGame=null,unPlayers=null,unGames=null,unStats=null;
 let D=null; // loaded season data
 let filt={q:'',pos:'ALL',game:-1};
+/* starred players: private to this device, kept for the current draft only */
+const starKey=()=>(S.daily?'daily':MODE==='online'?GID:'local')+'#'+(S.gameNo||0)+'#'+S.season+'-'+S.week;
+let STARMEM=null;   // copy in memory in case storage is blocked
+function stars(){const v=STARMEM||LS('hff-stars');return new Set(v&&v.key===starKey()?v.ids:[])}
+function toggleStar(id){const st=stars();st.has(id)?st.delete(id):st.add(id);STARMEM={key:starKey(),ids:[...st]};LSset('hff-stars',STARMEM)}
 
 function localState(){
  let st=LS('hff-state');
@@ -987,7 +997,7 @@ function renderDraft(){
  const all=new Set();Object.values(D.weeks).forEach(w=>w.games.forEach(g=>{all.add(g[0]);all.add(g[1])}));
  const byes=[...all].filter(t=>!wk.games.some(g=>g[0]===t||g[1]===t)).sort();
  $('#byes').innerHTML=byes.length?'On bye: '+byes.map(badge).join(' '):'';
- $('#posf').innerHTML=['ALL','QB','RB','WR','TE','FLEX','K','DST'].filter(p=>p==='ALL'||S.league.slots[p]||(S.league.slots.FLEX&&['RB','WR','TE'].includes(p))).map(p=>`<button data-p="${p}" aria-pressed="${filt.pos===p}"${p==='ALL'?'':` style="${pcs(p)}"`}${p==='FLEX'?' title="RBs, WRs and TEs"':''}>${p==='DST'?'D/ST':p==='ALL'?'All':p==='FLEX'?'Flex':p}</button>`).join('');
+ $('#posf').innerHTML=['ALL','QB','RB','WR','TE','FLEX','K','DST'].filter(p=>p==='ALL'||S.league.slots[p]||(S.league.slots.FLEX&&['RB','WR','TE'].includes(p))).map(p=>`<button data-p="${p}" aria-pressed="${filt.pos===p}"${p==='ALL'?'':` style="${pcs(p)}"`}${p==='FLEX'?' title="RBs, WRs and TEs"':''}>${p==='DST'?'D/ST':p==='ALL'?'All':p==='FLEX'?'Flex':p}</button>`).join('')+`<button data-p="STAR" aria-pressed="${filt.pos==='STAR'}" title="Players you starred">★</button>`;
  renderClock();renderPool();renderBoard();
 }
 function renderClock(){
@@ -1016,13 +1026,16 @@ function renderPool(){
  const taken=new Set(S.picks.map(p=>p.pid));
  const q=filt.q.trim().toLowerCase();
  const wk=D.weeks[S.week];const g=filt.game>=0?wk.games[filt.game]:null;
- const rows=POOL.filter(p=>!taken.has(p.id)&&(filt.pos==='ALL'||p.pos===filt.pos||(filt.pos==='FLEX'&&['RB','WR','TE'].includes(p.pos)))&&(!g||p.team===g[0]||p.team===g[1])&&(!q||p.name.toLowerCase().includes(q)||p.team.toLowerCase()===q||(TEAM[p.team]?.[0]||'').toLowerCase().includes(q)));
+ const fav=stars(),sv=filt.pos==='STAR';
+ const rows=POOL.filter(p=>(sv?fav.has(p.id):!taken.has(p.id))&&(sv||filt.pos==='ALL'||p.pos===filt.pos||(filt.pos==='FLEX'&&['RB','WR','TE'].includes(p.pos)))&&(!g||p.team===g[0]||p.team===g[1])&&(!q||p.name.toLowerCase().includes(q)||p.team.toLowerCase()===q||(TEAM[p.team]?.[0]||'').toLowerCase().includes(q)));
  const shown=rows.slice(0,300);
- $('#poolInfo').textContent=`${rows.length} available`+(g?` in ${g[0]} @ ${g[1]}`:'')+(rows.length>300?' · showing first 300, search to narrow':'')+(t>=0&&!turn?` · wait for your turn`:'');
+ $('#poolInfo').textContent=sv?(rows.length?`${rows.length} starred · ${rows.filter(p=>!taken.has(p.id)).length} still available`:'No starred players yet. Tap ☆ next to a player to save them for later.'):`${rows.length} available`+(g?` in ${g[0]} @ ${g[1]}`:'')+(rows.length>300?' · showing first 300, search to narrow':'')+(t>=0&&!turn?` · wait for your turn`:'');
  $('#plist').innerHTML=shown.length?shown.map(p=>{
-  const slot=t<0?null:openSlot(t,p.pos),ok=slot&&turn;
-  return `<div class="pl"><span class="pos">${chip(p.pos)}</span><div><div class="nm">${esc(p.name)}</div><div class="sub">${badge(p.team)} vs ${esc(p.opp)}</div></div><button data-pid="${p.id}" ${ok?'':'disabled'} title="${!turn?'Not your turn':slot?'Draft into '+slot:'No open spot for this position'}">Draft</button></div>`}).join('')
-  :'<div class="empty-note">No players match.</div>';
+  const slot=t<0?null:openSlot(t,p.pos),ok=slot&&turn,on=fav.has(p.id);
+  const star=`<button class="star" data-star="${p.id}" aria-pressed="${on}" title="${on?'Unstar':'Star for later'}" aria-label="${on?'Unstar':'Star'} ${esc(p.name)}">${on?'★':'☆'}</button>`;
+  if(taken.has(p.id))return `<div class="pl gone"><span class="pos">${chip(p.pos)}</span><div><div class="nm">${esc(p.name)}</div><div class="sub">${badge(p.team)} vs ${esc(p.opp)}</div></div>${star}<span class="tk">Taken</span></div>`;
+  return `<div class="pl"><span class="pos">${chip(p.pos)}</span><div><div class="nm">${esc(p.name)}</div><div class="sub">${badge(p.team)} vs ${esc(p.opp)}</div></div>${star}<button data-pid="${p.id}" ${ok?'':'disabled'} title="${!turn?'Not your turn':slot?'Draft into '+slot:'No open spot for this position'}">Draft</button></div>`}).join('')
+  :sv?'':'<div class="empty-note">No players match.</div>';
 }
 function renderMine(){
  const el=$('#mine'),k=S.picks.length;
@@ -1059,6 +1072,7 @@ $('#posf').addEventListener('click',e=>{const p=e.target.dataset.p;if(!p)return;
 $('#q').addEventListener('input',e=>{filt.q=e.target.value;renderPool()});
 function afterPick(){renderClock();renderPool();renderBoard()}
 $('#plist').addEventListener('click',e=>{
+ const sb=e.target.closest('[data-star]');if(sb){toggleStar(+sb.dataset.star);renderPool();return}
  const b=e.target.closest('[data-pid]');if(!b||b.disabled)return;
  const k=S.picks.length;if(k>=totalPicks()||(S.clock&&S.clock.paused))return;
  const t=teamAt(k);if(!canPick(t))return;
